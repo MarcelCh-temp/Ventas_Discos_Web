@@ -1,74 +1,74 @@
-{
-    "configurations": [
-        {
-            "type": "java",
-            "name": "Spring Boot-ApiGatewayApplication<api-gateway>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "com.ventasdiscos.apigateway.ApiGatewayApplication",
-            "projectName": "api-gateway",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsAccountsApplication<ms-accounts>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "com.ventasdiscos.msaccounts.MsAccountsApplication",
-            "projectName": "ms-accounts",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsCatalogApplication<ms-catalog>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "com.ventasdiscos.mscatalog.MsCatalogApplication",
-            "projectName": "ms-catalog",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsNotificationsApplication<ms-notifications>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "com.ventasdiscos.msnotifications.MsNotificationsApplication",
-            "projectName": "ms-notifications",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsOrdenesApplication<ms-ordenes>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "ms_ordenes.ms_ordenes.MsOrdenesApplication",
-            "projectName": "ms-ordenes",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsPostSaleApplication<ms-postsale>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "com.ventasdiscos.mspostsale.MsPostSaleApplication",
-            "projectName": "ms-postsale",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        },
-        {
-            "type": "java",
-            "name": "Spring Boot-MsSoporteApplication<ms-soporte>",
-            "request": "launch",
-            "cwd": "${workspaceFolder}",
-            "mainClass": "ms_soporte.ms_soporte.MsSoporteApplication",
-            "projectName": "ms-soporte",
-            "args": "",
-            "envFile": "${workspaceFolder}/.env"
-        }
-    ]
+﻿{
+    "configurations":  [
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-ApiGatewayApplication\u003capi-gateway\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/api-gateway",
+                               "mainClass":  "com.ventasdiscos.apigateway.ApiGatewayApplication",
+                               "projectName":  "api-gateway",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/api-gateway/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsAccountsApplication\u003cms-accounts\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-accounts",
+                               "mainClass":  "com.ventasdiscos.msaccounts.MsAccountsApplication",
+                               "projectName":  "ms-accounts",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-accounts/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsCatalogApplication\u003cms-catalog\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-catalog",
+                               "mainClass":  "com.ventasdiscos.mscatalog.MsCatalogApplication",
+                               "projectName":  "ms-catalog",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-catalog/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsNotificationsApplication\u003cms-notifications\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-notifications",
+                               "mainClass":  "com.ventasdiscos.msnotifications.MsNotificationsApplication",
+                               "projectName":  "ms-notifications",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-notifications/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsOrdenesApplication\u003cms-ordenes\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-ordenes",
+                               "mainClass":  "ms_ordenes.ms_ordenes.MsOrdenesApplication",
+                               "projectName":  "ms-ordenes",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-ordenes/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsPostSaleApplication\u003cms-postsale\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-postsale",
+                               "mainClass":  "com.ventasdiscos.mspostsale.MsPostSaleApplication",
+                               "projectName":  "ms-postsale",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-postsale/.env"
+                           },
+                           {
+                               "type":  "java",
+                               "name":  "Spring Boot-MsSoporteApplication\u003cms-soporte\u003e",
+                               "request":  "launch",
+                               "cwd":  "${workspaceFolder}/3° Back-End/ms-soporte",
+                               "mainClass":  "ms_soporte.ms_soporte.MsSoporteApplication",
+                               "projectName":  "ms-soporte",
+                               "args":  "",
+                               "envFile":  "${workspaceFolder}/3° Back-End/ms-soporte/.env"
+                           }
+                       ]
 }
