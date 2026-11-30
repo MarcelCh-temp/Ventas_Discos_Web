@@ -253,25 +253,42 @@ public class Orden {
 
     /**
      * RF-PED-08: en PREPARANDO registra el despacho y pasa a DESPACHADO; en DESPACHADO actualiza los datos.
-     * En cualquier otro estado -> 409.
+     * En cualquier otro estado -> 409. Devuelve true si hubo un cambio (y por lo tanto un evento en el historial).
+     * Reparación despachos (reglas aprobadas por el equipo):
+     *  - un despacho que ya existe NUNCA se reemplaza por otro objeto: se actualiza la misma fila (mismo id);
+     *  - reenviar los mismos datos (doble clic) no agrega historial y devuelve false (el servicio no avisa);
+     *  - pedido DESPACHADO sin despacho (pedidos antiguos o pasados a DESPACHADO por el cambio de estado general):
+     *    se crea el único despacho que falta y queda en el historial como "Despacho registrado".
      */
-    public void registrarDespacho(String transportista, String numeroSeguimiento, LocalDateTime fecha, Long adminId) {
+    public boolean registrarDespacho(String transportista, String numeroSeguimiento, LocalDateTime fecha, Long adminId) {
         if (estado == EstadoOrden.PREPARANDO) {
-            this.despacho = new Despacho(transportista, numeroSeguimiento, fecha);
+            LocalDateTime fechaRegistro = fecha == null ? LocalDateTime.now() : fecha;
+            if (despacho == null) {
+                this.despacho = new Despacho(transportista, numeroSeguimiento, fechaRegistro);
+            } else {
+                despacho.actualizar(transportista, numeroSeguimiento, fechaRegistro); // dato inconsistente: no se duplica
+            }
             cambiarEstado(EstadoOrden.DESPACHADO, "Despacho registrado", "Transportista: " + despacho.getTransportista(),
                     adminId);
-        } else if (estado == EstadoOrden.DESPACHADO) {
+            return true;
+        }
+        if (estado == EstadoOrden.DESPACHADO) {
             if (despacho == null) {
                 this.despacho = new Despacho(transportista, numeroSeguimiento, fecha);
-            } else {
-                despacho.actualizar(transportista, numeroSeguimiento, fecha);
+                historial.add(new HistorialPedido(this, estado, estado, "Despacho registrado",
+                        "Transportista: " + despacho.getTransportista()
+                                + " (el pedido ya estaba DESPACHADO sin datos de despacho)", adminId));
+                return true;
+            }
+            if (!despacho.actualizar(transportista, numeroSeguimiento, fecha)) {
+                return false;
             }
             historial.add(new HistorialPedido(this, estado, estado, "Actualización de despacho",
                     "Transportista: " + despacho.getTransportista(), adminId));
-        } else {
-            throw new OperacionNoPermitidaException("El despacho solo se registra con el pedido PREPARANDO o DESPACHADO"
-                    + " (estado actual: " + estado + ")");
+            return true;
         }
+        throw new OperacionNoPermitidaException("El despacho solo se registra con el pedido PREPARANDO o DESPACHADO"
+                + " (estado actual: " + estado + ")");
     }
 
     // ===================== Revisión Lote 3: reposición de stock al cancelar =====================

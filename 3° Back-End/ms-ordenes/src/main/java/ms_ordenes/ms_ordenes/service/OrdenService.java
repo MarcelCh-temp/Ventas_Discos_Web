@@ -302,6 +302,12 @@ public class OrdenService {
             if (!o.puedeTransicionarA(nuevo)) {
                 throw new OperacionNoPermitidaException("No se puede cambiar el pedido de " + o.getEstado() + " a " + nuevo);
             }
+            // Reparación despachos (HU-33 / RF-PED-08): DESPACHADO solo se alcanza registrando el despacho; por aquí
+            // el pedido quedaba DESPACHADO sin transportista ni registro en la tabla despacho.
+            if (nuevo == EstadoOrden.DESPACHADO) {
+                throw new OperacionNoPermitidaException("Para despachar el pedido registra el despacho (transportista)"
+                        + " en POST /api/v1/admin/orders/" + id + "/dispatch");
+            }
             String descripcion = null;
             if (o.getEstado() == EstadoOrden.PENDIENTE && nuevo == EstadoOrden.CONFIRMADO && !o.getItems().isEmpty()) {
                 exigirAplicada(venta(o.getId(), o.getNumeroPedido(), items(o)), "el descuento de stock");
@@ -333,10 +339,11 @@ public class OrdenService {
     public PedidoDetalleResponse registrarDespacho(Long id, DespachoRequest req, Long adminId) {
         Orden o = bloquear(id);
         boolean eraPreparando = o.getEstado() == EstadoOrden.PREPARANDO;
-        o.registrarDespacho(req.transportista(), req.numeroSeguimiento(), req.fechaDespacho(), adminId);
+        boolean huboCambios = o.registrarDespacho(req.transportista(), req.numeroSeguimiento(), req.fechaDespacho(),
+                adminId);
         if (eraPreparando) {
             avisarCambioDeEstado(o, null);
-        } else {
+        } else if (huboCambios) { // mismos datos reenviados (doble clic): sin historial ni aviso repetido
             notificarTrasCommit(evento(o, "DESPACHO-" + o.getHistorial().size()), o.getIdUsuario(), "PEDIDO_ACTUALIZADO",
                     "Despacho actualizado", "Se actualizó la información de despacho de tu pedido " + o.getNumeroPedido(),
                     o.getId());
