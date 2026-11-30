@@ -10,7 +10,9 @@ import jakarta.persistence.Table;
 import ms_ordenes.ms_ordenes.exception.ValidacionNegocioException;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * UML 02 Despacho (Pedido "1" *-- "0..1" Despacho). Lote 3 (RF-PED-08, HU-33).
@@ -46,22 +48,37 @@ public class Despacho {
         actualizar(transportista, numeroSeguimiento, fechaDespacho);
     }
 
-    // Ejecuta actualizar como parte de las responsabilidades de esta clase.
-    final void actualizar(String transportista, String numeroSeguimiento, LocalDateTime fechaDespacho) {
+    /**
+     * Valida y aplica los datos sobre ESTE mismo despacho (nunca crea otro). Devuelve true si algún dato cambió,
+     * para que Orden no registre historial ni avise cuando se reenvían los mismos datos (doble clic).
+     * Reparación despachos: fechaDespacho null en un despacho que ya existe CONSERVA la fecha registrada
+     * (antes se reemplazaba por "ahora" en cada actualización). En un despacho nuevo, null = ahora.
+     * Las fechas se guardan en microsegundos, igual que la columna datetime(6), para comparar bien.
+     */
+    public boolean actualizar(String transportista, String numeroSeguimiento, LocalDateTime fechaDespacho) {
         String t = transportista == null ? "" : transportista.trim();
         if (t.isEmpty()) {
             throw new ValidacionNegocioException("Indica el transportista",
                     Map.of("transportista", "El transportista es obligatorio"));
         }
-        LocalDateTime fecha = fechaDespacho == null ? LocalDateTime.now() : fechaDespacho;
-        if (fecha.isAfter(LocalDateTime.now().plusMinutes(5))) {
-            throw new ValidacionNegocioException("La fecha de despacho no puede ser futura",
-                    Map.of("fechaDespacho", "No puede ser una fecha futura"));
+        LocalDateTime fecha;
+        if (fechaDespacho != null) {
+            fecha = fechaDespacho.truncatedTo(ChronoUnit.MICROS);
+            if (fecha.isAfter(LocalDateTime.now().plusMinutes(5))) {
+                throw new ValidacionNegocioException("La fecha de despacho no puede ser futura",
+                        Map.of("fechaDespacho", "No puede ser una fecha futura"));
+            }
+        } else {
+            fecha = this.fechaDespacho != null ? this.fechaDespacho : LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         }
-        this.transportista = t;
         String n = numeroSeguimiento == null ? null : numeroSeguimiento.trim();
-        this.numeroSeguimiento = n == null || n.isEmpty() ? null : n;
+        n = n == null || n.isEmpty() ? null : n;
+        boolean cambio = !t.equals(this.transportista) || !Objects.equals(n, this.numeroSeguimiento)
+                || !fecha.equals(this.fechaDespacho);
+        this.transportista = t;
+        this.numeroSeguimiento = n;
         this.fechaDespacho = fecha;
+        return cambio;
     }
 
     // Operación auxiliar que forma parte de la responsabilidad de esta clase. Método getId (consultar id).

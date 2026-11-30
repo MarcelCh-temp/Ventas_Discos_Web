@@ -1,3 +1,4 @@
+
 package ms_ordenes.ms_ordenes;
 
 import ms_ordenes.ms_ordenes.security.Servicios;
@@ -26,16 +27,27 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.hamcrest.Matchers.hasItem;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doNothing;
@@ -190,6 +202,11 @@ class OrdenesITTest {
         return json(TestTokens.admin(), patch("/api/v1/admin/orders/" + id + "/status"), "{\"estado\":\"" + estado + "\"" + m + "}");
     }
 
+    /** Reparación despachos: DESPACHADO solo se alcanza registrando el despacho (HU-33). */
+    private ResultActions despachar(long id, String body) throws Exception {
+        return json(TestTokens.admin(), post("/api/v1/admin/orders/" + id + "/dispatch"), body);
+    }
+
     // ===================== Seguridad =====================
 
     @Test
@@ -235,7 +252,6 @@ class OrdenesITTest {
     @Test
     void rutasAntiguasEliminadas() throws Exception {
         mockMvc.perform(get("/api/ordenes")).andExpect(status().isNotFound());
-        // Sin controlador: Spring responde 404 o 405 según el método; lo importante es que ya no se crea ni cambia nada
         mockMvc.perform(post("/api/ordenes").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"idUsuario\":1,\"total\":1}")).andExpect(status().is4xxClientError());
         mockMvc.perform(patch("/api/ordenes/1/estado?estado=CANCELADO")).andExpect(status().is4xxClientError());
@@ -261,7 +277,7 @@ class OrdenesITTest {
     void carritoRespetaStockYEstadoComercial() throws Exception {
         long uid = nuevoCliente();
         agregar(uid, 1, 2).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(20000));
-        agregar(uid, 1, 4).andExpect(status().isConflict()); // 6 > stock 5
+        agregar(uid, 1, 4).andExpect(status().isConflict());
         agregar(uid, 3, 1).andExpect(status().isConflict()).andExpect(jsonPath("$.mensaje").value(RETIRADO));
         agregar(uid, 4, 1).andExpect(status().isConflict()).andExpect(jsonPath("$.mensaje").value("El producto está agotado"));
         agregar(uid, 99, 1).andExpect(status().isNotFound());
@@ -321,7 +337,6 @@ class OrdenesITTest {
                 "{\"datosEntrega\":{\"metodoEntrega\":\"RETIRO_TIENDA\",\"nombreReceptor\":\"Ana\",\"telefono\":\"abc\"}}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errores['datosEntrega.telefono']").exists());
-        // Retiro sin dirección es válido (RF-COM-05)
         json(token, post("/api/v1/checkout/validate"), "{\"datosEntrega\":" + entrega("RETIRO_TIENDA") + "}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.listo").value(true))
@@ -358,7 +373,6 @@ class OrdenesITTest {
         como(TestTokens.cliente(uid), get("/api/v1/cart")).andExpect(jsonPath("$.vacio").value(true));
     }
 
-    /** RN-14: pago simulado rechazado -> 402, sin pedido, sin descontar stock y con el carrito intacto. */
     @Test
     void pagoRechazado_402_sinPedidoNiStock() throws Exception {
         long uid = nuevoCliente();
@@ -371,7 +385,6 @@ class OrdenesITTest {
         como(TestTokens.cliente(uid), get("/api/v1/cart")).andExpect(jsonPath("$.unidades").value(1));
     }
 
-    /** RN-13: si el total cambió respecto del resumen, no se confirma. El total del frontend nunca se usa. */
     @Test
     void totalDistinto_409_sinPedido() throws Exception {
         long uid = nuevoCliente();
@@ -390,15 +403,11 @@ class OrdenesITTest {
         como(TestTokens.cliente(uid), get("/api/v1/orders/me")).andExpect(jsonPath("$.totalElementos").value(0));
     }
 
-    /**
-     * Sin stock en el último momento: Catalog responde 409 y la disponibilidad CONFIRMA la falta de stock.
-     * El pedido queda CANCELADO (sin stock que reponer) y el carrito vuelve.
-     */
     @Test
     void sinStockAlDescontar_409_pedidoCanceladoYCarritoRestaurado() throws Exception {
         long uid = nuevoCliente();
         agregar(uid, 1, 2);
-        stockSeAgotaDespuesDe(1); // la consulta del checkout ve stock; la verificación posterior al 409, no
+        stockSeAgotaDespuesDe(1);
         when(catalog.aplicarOperacion(anyString(), anyString(), eq("SALIDA"), anyList()))
                 .thenReturn(new RespuestaOperacion(ResultadoOperacion.CONFLICTO, "Stock insuficiente para el producto 1", 409));
         confirmar(uid, "20000", null, "RETIRO_TIENDA").andExpect(status().isConflict());
@@ -408,7 +417,6 @@ class OrdenesITTest {
         verify(catalog, never()).aplicarOperacion(anyString(), anyString(), eq("ENTRADA"), anyList());
     }
 
-    /** Catalog no confirmó el descuento: 202 PENDIENTE; el Administrador confirma reintentando la MISMA operación. */
     @Test
     void descuentoNoConfirmado_202_yAdminConfirmaConLaMismaOperacion() throws Exception {
         long uid = nuevoCliente();
@@ -424,7 +432,6 @@ class OrdenesITTest {
         verify(catalog, times(2)).aplicarOperacion(eq("ORDERS-PEDIDO-" + id + "-VENTA"), anyString(), eq("SALIDA"), anyList());
     }
 
-    /** Doble clic: la segunda confirmación encuentra el carrito vacío y no crea otro pedido. */
     @Test
     void dobleConfirmacionNoCreaDosPedidos() throws Exception {
         long uid = nuevoCliente();
@@ -458,7 +465,6 @@ class OrdenesITTest {
                 anyString(), eq("Tu pedido va en camino (" + numero + ")"), eq(id));
     }
 
-    /** T-07: cancelar dos veces -> CANCELADO terminal y stock repuesto UNA vez. */
     @Test
     void cancelacionAdministrativaReponeStockUnaVez() throws Exception {
         long id = pedidoConfirmado(nuevoCliente(), "RETIRO_TIENDA");
@@ -466,11 +472,10 @@ class OrdenesITTest {
         cambiarEstado(id, "CANCELADO", "Cliente sin respuesta").andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("CANCELADO"));
         cambiarEstado(id, "CANCELADO", "Otra vez").andExpect(status().isConflict());
-        cambiarEstado(id, "DESPACHADO", null).andExpect(status().isConflict()); // T-08
+        cambiarEstado(id, "DESPACHADO", null).andExpect(status().isConflict());
         verify(catalog, times(1)).aplicarOperacion(eq("ORDERS-PEDIDO-" + id + "-CANCELACION"), anyString(), eq("ENTRADA"), anyList());
     }
 
-    /** PENDIENTE: no se sabe si el descuento se aplicó. Se reenvía la MISMA venta; solo si Catalog la acepta se repone. */
     @Test
     void cancelarPendienteSoloReponeSiElDescuentoSeAplico() throws Exception {
         long uid = nuevoCliente();
@@ -504,7 +509,7 @@ class OrdenesITTest {
     void despachadoNoSeCancela() throws Exception {
         long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
         cambiarEstado(id, "PREPARANDO", null);
-        cambiarEstado(id, "DESPACHADO", null).andExpect(status().isOk());
+        despachar(id, "{\"transportista\":\"Chilexpress\"}").andExpect(status().isOk());
         cambiarEstado(id, "CANCELADO", "Tarde").andExpect(status().isConflict());
         verify(catalog, never()).aplicarOperacion(anyString(), anyString(), eq("ENTRADA"), anyList());
     }
@@ -517,9 +522,9 @@ class OrdenesITTest {
                 .andExpect(jsonPath("$.datosEntrega.telefono").value("+56987654321"))
                 .andExpect(jsonPath("$.historial[2].descripcion").value("Campos corregidos: telefono"));
         json(TestTokens.admin(), patch("/api/v1/admin/orders/" + id + "/delivery-data"), "{\"direccion\":\"\"}")
-                .andExpect(status().isBadRequest()); // no puede quedar vacío un obligatorio
+                .andExpect(status().isBadRequest());
         cambiarEstado(id, "PREPARANDO", null);
-        cambiarEstado(id, "DESPACHADO", null);
+        despachar(id, "{\"transportista\":\"Chilexpress\"}").andExpect(status().isOk());
         json(TestTokens.admin(), patch("/api/v1/admin/orders/" + id + "/delivery-data"), "{\"telefono\":\"+56911111111\"}")
                 .andExpect(status().isConflict());
 
@@ -541,7 +546,7 @@ class OrdenesITTest {
         como(TestTokens.cliente(uid), get("/api/v1/orders/me?q=" + numero + "&estado=CONFIRMADO"))
                 .andExpect(jsonPath("$.totalElementos").value(1));
         como(TestTokens.cliente(nuevoCliente()), get("/api/v1/orders/me?q=" + numero))
-                .andExpect(jsonPath("$.totalElementos").value(0)); // RF-MIP-04: solo propios
+                .andExpect(jsonPath("$.totalElementos").value(0));
         como(TestTokens.admin(), get("/api/v1/admin/orders?desde=2026-05-02&hasta=2026-05-01")).andExpect(status().isBadRequest());
         como(TestTokens.admin(), get("/api/v1/admin/orders?size=500")).andExpect(status().isBadRequest());
     }
@@ -584,7 +589,7 @@ class OrdenesITTest {
     void internoNoCancelaDespachado_409() throws Exception {
         long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
         cambiarEstado(id, "PREPARANDO", null);
-        cambiarEstado(id, "DESPACHADO", null);
+        despachar(id, "{\"transportista\":\"Chilexpress\"}").andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/internal/orders/" + id + "/cancel").header("Authorization", TokensServicioPrueba.bearer(Servicios.POSTSALE)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"solicitudId\":8,\"motivo\":\"Tarde\"}")).andExpect(status().isConflict());
         verify(notificaciones, never()).notificar(eq("ORDERS-PEDIDO-" + id + "-CANCELADO"), anyLong(), anyString(),
@@ -604,7 +609,6 @@ class OrdenesITTest {
         return ((Number) JsonPath.read(r, "$.pedido.id")).longValue();
     }
 
-    /** 409 pero la disponibilidad dice que SÍ hay stock: no se cancela; queda PENDIENTE para revisión. */
     @Test
     void conflictoSinFaltaDeStockConfirmadaNoCancela() throws Exception {
         long id = pendientePor(new RespuestaOperacion(ResultadoOperacion.CONFLICTO, "Stock insuficiente para el producto 2", 409));
@@ -612,22 +616,19 @@ class OrdenesITTest {
                 .andExpect(jsonPath("$.historial[1].motivo").value("Descuento de stock por confirmar"));
     }
 
-    /** operacionId ya registrada con otro contenido: aunque falte stock, NO se interpreta como falta de stock. */
     @Test
     void operacionIdRepetidaNoSeInterpretaComoFaltaDeStock() throws Exception {
         when(catalog.disponibilidad(anyList())).thenAnswer(inv -> disponibilidad(inv.getArgument(0)));
-        stockSeAgotaDespuesDe(2); // carrito + checkout normales; después, sin stock
+        stockSeAgotaDespuesDe(2);
         pendientePor(new RespuestaOperacion(ResultadoOperacion.CONFLICTO,
                 "La operación ORDERS-PEDIDO-1-VENTA ya fue registrada con otros productos, cantidades o motivo", 409));
     }
 
-    /** 400 / 404 de Catalog (datos inválidos u otro error): tampoco cancela la compra. */
     @Test
     void datosInvalidosEnCatalogNoCancelan() throws Exception {
         pendientePor(new RespuestaOperacion(ResultadoOperacion.RECHAZADA, "operacionId no válido", 400));
     }
 
-    /** Confirmar un PENDIENTE cuando Catalog responde un conflicto que no es falta de stock: 409 y sigue PENDIENTE. */
     @Test
     void confirmarPendienteConConflictoNoCambiaElPedido() throws Exception {
         long id = pendientePor(new RespuestaOperacion(ResultadoOperacion.NO_CONFIRMADA, "caído"));
@@ -635,17 +636,13 @@ class OrdenesITTest {
                 .thenReturn(new RespuestaOperacion(ResultadoOperacion.CONFLICTO,
                         "La operación ORDERS-PEDIDO-" + id + "-VENTA ya fue registrada con otros productos, cantidades o motivo", 409));
         cambiarEstado(id, "CONFIRMADO", null).andExpect(status().isConflict());
-        cambiarEstado(id, "CANCELADO", "Revisión").andExpect(status().isConflict()); // no se sabe si se descontó
+        cambiarEstado(id, "CANCELADO", "Revisión").andExpect(status().isConflict());
         como(TestTokens.admin(), get("/api/v1/admin/orders/" + id)).andExpect(jsonPath("$.estado").value("PENDIENTE"));
         verify(catalog, never()).aplicarOperacion(anyString(), anyString(), eq("ENTRADA"), anyList());
     }
 
     // ===================== Revisión Lote 3: cancelación con la reposición sin confirmar =====================
 
-    /**
-     * Catalog no confirma la reposición: el pedido queda CANCELADO (ya no avanza) con la reposición PENDIENTE.
-     * Repetir la cancelación reintenta solo la reposición con la MISMA operación; después ya no se puede repetir.
-     */
     @Test
     void reposicionNoConfirmadaQuedaPendienteYSeReintenta() throws Exception {
         long id = pedidoConfirmado(nuevoCliente(), "RETIRO_TIENDA");
@@ -655,14 +652,13 @@ class OrdenesITTest {
         cambiarEstado(id, "CANCELADO", "Cliente desistió").andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("CANCELADO"))
                 .andExpect(jsonPath("$.reposicionStockPendiente").value(true));
-        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isConflict()); // cancelado: no avanza
-        cambiarEstado(id, "CANCELADO", null).andExpect(status().isOk())   // reintento (sin motivo nuevo)
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isConflict());
+        cambiarEstado(id, "CANCELADO", null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.reposicionStockPendiente").value(false));
         cambiarEstado(id, "CANCELADO", "Otra vez").andExpect(status().isConflict());
         verify(catalog, times(2)).aplicarOperacion(eq("ORDERS-PEDIDO-" + id + "-CANCELACION"), anyString(), eq("ENTRADA"), anyList());
     }
 
-    /** Lo mismo desde PostSale: el reintento completa la reposición pendiente y responde yaCancelado=true. */
     @Test
     void postVentaReintentaLaReposicionPendiente() throws Exception {
         long id = pedidoConfirmado(nuevoCliente(), "RETIRO_TIENDA");
@@ -683,7 +679,6 @@ class OrdenesITTest {
 
     // ===================== Lote 5 · Integraciones de HU-78 =====================
 
-    /** HU-78 (ERS 13.8): Accounts pregunta por pedidos activos. Activos = PENDIENTE, CONFIRMADO, PREPARANDO, DESPACHADO. */
     @Test
     void internoPedidosActivosParaAccounts() throws Exception {
         long sinPedidos = nuevoCliente();
@@ -697,16 +692,14 @@ class OrdenesITTest {
         json(TestTokens.admin(), post("/api/v1/admin/orders/" + id + "/dispatch"), "{\"transportista\":\"Chilexpress\"}")
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/internal/orders/users/" + uid + "/active-exists").header("Authorization", TokensServicioPrueba.bearer(Servicios.ACCOUNTS)))
-                .andExpect(jsonPath("$.existe").value(true));           // DESPACHADO sigue activo (RN-36)
+                .andExpect(jsonPath("$.existe").value(true));
         cambiarEstado(id, "ENTREGADO", null).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/internal/orders/users/" + uid + "/active-exists").header("Authorization", TokensServicioPrueba.bearer(Servicios.ACCOUNTS)))
-                .andExpect(jsonPath("$.existe").value(false));          // ENTREGADO ya no bloquea
-        // La consulta no toca el pedido: el historial se conserva
+                .andExpect(jsonPath("$.existe").value(false));
         como(TestTokens.admin(), get("/api/v1/admin/orders/" + id)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("ENTREGADO"));
     }
 
-    /** RN-37 / RN-44 / T-06: cuenta EN_ELIMINACION, ELIMINADA o no habilitada -> 403, sin pedido ni descuento. */
     @Test
     void compraRechazadaSiLaCuentaNoPuedeOperar() throws Exception {
         long uid = nuevoCliente();
@@ -715,16 +708,13 @@ class OrdenesITTest {
                 .exigirCuentaActiva(uid);
         confirmar(uid, "10000", null, "RETIRO_TIENDA").andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.status").value(403));
-        // Cierre (RN-44): con la cuenta no ACTIVA tampoco se puede consultar
         como(TestTokens.cliente(uid), get("/api/v1/orders/me")).andExpect(status().isForbidden());
-        // Para comprobar que no quedó nada, la cuenta vuelve a estar ACTIVA (simulado)
         doNothing().when(cuentas).exigirCuentaActiva(uid);
         como(TestTokens.cliente(uid), get("/api/v1/orders/me")).andExpect(jsonPath("$.totalElementos").value(0));
         como(TestTokens.cliente(uid), get("/api/v1/cart")).andExpect(jsonPath("$.unidades").value(1));
         verify(catalog, never()).aplicarOperacion(anyString(), anyString(), anyString(), anyList());
     }
 
-    /** Accounts no responde: no se puede confirmar ACTIVA -> 503, sin pedido (nunca se asume ACTIVA). */
     @Test
     void compraRechazadaSiAccountsNoResponde() throws Exception {
         long uid = nuevoCliente();
@@ -732,23 +722,19 @@ class OrdenesITTest {
         doThrow(new ServicioNoDisponibleException("No fue posible confirmar el estado de tu cuenta")).when(cuentas)
                 .exigirCuentaActiva(uid);
         confirmar(uid, "10000", null, "RETIRO_TIENDA").andExpect(status().isServiceUnavailable());
-        // Cierre (RN-44): sin respuesta de Accounts tampoco se atienden consultas (nunca se asume ACTIVA)
         como(TestTokens.cliente(uid), get("/api/v1/orders/me")).andExpect(status().isServiceUnavailable());
         doNothing().when(cuentas).exigirCuentaActiva(uid);
         como(TestTokens.cliente(uid), get("/api/v1/orders/me")).andExpect(jsonPath("$.totalElementos").value(0));
         verify(catalog, never()).aplicarOperacion(anyString(), anyString(), anyString(), anyList());
     }
 
-    /** Cuenta ACTIVA: la compra sigue funcionando y se consulta a Accounts con el usuario del token. */
     @Test
     void compraConCuentaActivaConsultaAccountsConElUsuarioDelToken() throws Exception {
         long uid = nuevoCliente();
         pedidoConfirmado(uid, "RETIRO_TIENDA");
-        // Cierre (RN-44): se consulta en cada petición del cliente (y no se repite dentro de una misma petición)
         verify(cuentas, atLeastOnce()).exigirCuentaActiva(uid);
     }
 
-    /** Cierre (RF-SOP-01): ms-support puede consultar el dueño de un pedido; otros servicios no autorizados no. */
     @Test
     void internoConsultaDePedidoAutorizadaParaSupport() throws Exception {
         long uid = nuevoCliente();
@@ -761,7 +747,6 @@ class OrdenesITTest {
                 .andExpect(status().isUnauthorized());
     }
 
-    /** Regresion: cancelar un pedido PENDIENTE no debe bloquear el premio reservado. */
     @Test
     void cancelacionPendienteLiberaPremioReservado() throws Exception {
         long uid = nuevoCliente();
@@ -804,5 +789,315 @@ class OrdenesITTest {
                 ),
                 "El premio debe quedar disponible al cancelar un pedido pendiente"
         );
+    }
+
+    /**
+     * Regresion HU-33 / RF-PED-08:
+     * actualizar un despacho existente no debe crear otro registro
+     * y debe persistir los nuevos datos.
+     */
+    @Test
+    void actualizarDespachoNoCreaOtroRegistro() throws Exception {
+        long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+
+        cambiarEstado(id, "PREPARANDO", null)
+                .andExpect(status().isOk());
+
+        // Primer despacho
+        json(TestTokens.admin(),
+                post("/api/v1/admin/orders/" + id + "/dispatch"),
+                "{\"transportista\":\"Chilexpress\",\"numeroSeguimiento\":\"CX-001\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Chilexpress"))
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("CX-001"));
+
+        // Actualizacion del mismo despacho
+        json(TestTokens.admin(),
+                post("/api/v1/admin/orders/" + id + "/dispatch"),
+                "{\"transportista\":\"Starken\",\"numeroSeguimiento\":\"ST-002\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"))
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("ST-002"));
+
+        // Debe existir exactamente un despacho asociado al pedido.
+        Integer cantidad = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ordenes o " +
+                "JOIN despacho d ON d.id = o.despacho_id " +
+                "WHERE o.id = ?",
+                Integer.class,
+                id
+        );
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1, cantidad,
+                "Actualizar el despacho no debe crear otro registro"
+        );
+
+        // Los nuevos datos deben quedar persistidos.
+        String transportista = jdbc.queryForObject(
+                "SELECT d.transportista FROM ordenes o " +
+                "JOIN despacho d ON d.id = o.despacho_id " +
+                "WHERE o.id = ?",
+                String.class,
+                id
+        );
+
+        String seguimiento = jdbc.queryForObject(
+                "SELECT d.numero_seguimiento FROM ordenes o " +
+                "JOIN despacho d ON d.id = o.despacho_id " +
+                "WHERE o.id = ?",
+                String.class,
+                id
+        );
+
+        org.junit.jupiter.api.Assertions.assertEquals("Starken", transportista);
+        org.junit.jupiter.api.Assertions.assertEquals("ST-002", seguimiento);
+
+        // Lectura final desde el endpoint administrativo.
+        como(TestTokens.admin(), get("/api/v1/admin/orders/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"))
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("ST-002"));
+    }
+
+    // ===================== Reparación del módulo de despachos (HU-33 / RF-PED-08) =====================
+    // Cuentan TODAS las filas de la tabla despacho (no solo la unida al pedido): así se detectan filas sueltas.
+
+    private static final String FECHA_1 = "2026-01-10T10:00:00";
+    private static final String FECHA_2 = "2026-01-11T15:30:00";
+
+    private static String cuerpoDespacho(String transportista, String seguimiento, String fecha) {
+        StringBuilder b = new StringBuilder("{\"transportista\":\"").append(transportista).append('"');
+        if (seguimiento != null) {
+            b.append(",\"numeroSeguimiento\":\"").append(seguimiento).append('"');
+        }
+        if (fecha != null) {
+            b.append(",\"fechaDespacho\":\"").append(fecha).append('"');
+        }
+        return b.append('}').toString();
+    }
+
+    private long filasDespacho() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM despacho", Long.class);
+    }
+
+    private Long despachoId(long pedidoId) {
+        return jdbc.queryForObject("SELECT despacho_id FROM ordenes WHERE id = ?", Long.class, pedidoId);
+    }
+
+    private String datoDespacho(long pedidoId, String columna) {
+        return jdbc.queryForObject("SELECT d." + columna + " FROM ordenes o JOIN despacho d ON d.id = o.despacho_id"
+                + " WHERE o.id = ?", String.class, pedidoId);
+    }
+
+    private LocalDateTime fechaDespacho(long pedidoId) {
+        return jdbc.queryForObject("SELECT d.fecha_despacho FROM ordenes o JOIN despacho d ON d.id = o.despacho_id"
+                + " WHERE o.id = ?", LocalDateTime.class, pedidoId);
+    }
+
+    private long eventos(long pedidoId, String motivo) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM historial_pedido WHERE orden_id = ? AND motivo = ?",
+                Long.class, pedidoId, motivo);
+    }
+
+    private long historialTotal(long pedidoId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM historial_pedido WHERE orden_id = ?", Long.class, pedidoId);
+    }
+
+    /** Casos A y B: un solo registro; cada actualización modifica la MISMA fila y queda en historial y avisos. */
+    @Test
+    void despachoSeRegistraUnaVezYLasActualizacionesUsanLaMismaFila() throws Exception {
+        long uid = nuevoCliente();
+        long id = pedidoConfirmado(uid, "DESPACHO_DOMICILIO");
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isOk());
+        long filasAntes = filasDespacho();
+
+        // 1 y 2. Primer registro: una sola fila nueva y el pedido pasa a DESPACHADO
+        despachar(id, cuerpoDespacho("Chilexpress", "CX-001", FECHA_1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Chilexpress"))
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("CX-001"));
+        assertEquals(filasAntes + 1, filasDespacho());
+        Long idDespacho = despachoId(id);
+        assertNotNull(idDespacho);
+
+        // 3 y 4. Cambia el transportista: mismo id; sin fecha se conserva la original
+        despachar(id, cuerpoDespacho("Starken", "CX-001", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"));
+        assertEquals(idDespacho, despachoId(id));
+        assertEquals("Starken", datoDespacho(id, "transportista"));
+        assertEquals(LocalDateTime.parse(FECHA_1), fechaDespacho(id));
+
+        // 5. Cambia el número de seguimiento
+        despachar(id, cuerpoDespacho("Starken", "ST-002", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("ST-002"));
+        assertEquals(idDespacho, despachoId(id));
+        assertEquals("ST-002", datoDespacho(id, "numero_seguimiento"));
+
+        // 6. Cambia la fecha
+        despachar(id, cuerpoDespacho("Starken", "ST-002", FECHA_2)).andExpect(status().isOk());
+        assertEquals(idDespacho, despachoId(id));
+        assertEquals(LocalDateTime.parse(FECHA_2), fechaDespacho(id));
+
+        // 8. Varias actualizaciones más: la tabla despacho no crece
+        despachar(id, cuerpoDespacho("Blue Express", "BX-1", null)).andExpect(status().isOk());
+        despachar(id, cuerpoDespacho("Correos de Chile", "CC-2", null)).andExpect(status().isOk());
+        despachar(id, cuerpoDespacho("Starken", "ST-003", null)).andExpect(status().isOk());
+        assertEquals(filasAntes + 1, filasDespacho());
+        assertEquals(idDespacho, despachoId(id));
+        assertEquals(LocalDateTime.parse(FECHA_2), fechaDespacho(id));
+
+        // 7. Consulta nueva del pedido (Administrador y Cliente): se leen los datos persistidos
+        como(TestTokens.admin(), get("/api/v1/admin/orders/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"))
+                .andExpect(jsonPath("$.despacho.numeroSeguimiento").value("ST-003"));
+        como(TestTokens.cliente(uid), get("/api/v1/orders/me/" + id + "/tracking")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"));
+
+        // 9. Historial: 1 registro + 6 actualizaciones reales
+        assertEquals(1, eventos(id, "Despacho registrado"));
+        assertEquals(6, eventos(id, "Actualización de despacho"));
+
+        // 10. Avisos: 1 "va en camino" y 1 por cada actualización real
+        verify(notificaciones, times(1)).notificar(eq("ORDERS-PEDIDO-" + id + "-DESPACHADO"), eq(uid),
+                eq("PEDIDO_ACTUALIZADO"), anyString(), anyString(), eq(id));
+        verify(notificaciones, times(6)).notificar(startsWith("ORDERS-PEDIDO-" + id + "-DESPACHO-"), eq(uid),
+                eq("PEDIDO_ACTUALIZADO"), eq("Despacho actualizado"), anyString(), eq(id));
+    }
+
+    /** Caso B.7: reenviar los mismos datos (doble clic) responde 200 sin historial ni aviso repetido. */
+    @Test
+    void reenviarLosMismosDatosNoDuplicaHistorialNiNotificaciones() throws Exception {
+        long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isOk());
+        long filasAntes = filasDespacho();
+        String mismos = cuerpoDespacho("Chilexpress", "CX-001", null);
+        despachar(id, mismos).andExpect(status().isOk());
+        LocalDateTime fechaOriginal = fechaDespacho(id);
+        long historial = historialTotal(id);
+
+        despachar(id, mismos).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Chilexpress"));
+        despachar(id, cuerpoDespacho(" Chilexpress ", " CX-001 ", null)).andExpect(status().isOk());
+
+        assertEquals(filasAntes + 1, filasDespacho());
+        assertEquals(historial, historialTotal(id));
+        assertEquals(0, eventos(id, "Actualización de despacho"));
+        assertEquals(fechaOriginal, fechaDespacho(id));
+        verify(notificaciones, never()).notificar(startsWith("ORDERS-PEDIDO-" + id + "-DESPACHO-"), anyLong(),
+                anyString(), anyString(), anyString(), anyLong());
+    }
+
+    /** Caso D: CONFIRMADO, CANCELADO y ENTREGADO no registran ni actualizan despacho, y no crean filas. */
+    @Test
+    void despachoEnEstadoNoPermitidoSeRechazaSinCrearRegistros() throws Exception {
+        long filasAntes = filasDespacho();
+
+        long confirmado = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        despachar(confirmado, cuerpoDespacho("Chilexpress", "CX-9", null)).andExpect(status().isConflict());
+        assertNull(despachoId(confirmado));
+
+        long cancelado = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(cancelado, "CANCELADO", "Cliente desistio").andExpect(status().isOk());
+        despachar(cancelado, cuerpoDespacho("Chilexpress", "CX-9", null)).andExpect(status().isConflict());
+        assertNull(despachoId(cancelado));
+        assertEquals(filasAntes, filasDespacho());
+
+        long entregado = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(entregado, "PREPARANDO", null).andExpect(status().isOk());
+        despachar(entregado, cuerpoDespacho("Chilexpress", "CX-10", null)).andExpect(status().isOk());
+        cambiarEstado(entregado, "ENTREGADO", null).andExpect(status().isOk());
+        Long idDespacho = despachoId(entregado);
+        long historial = historialTotal(entregado);
+        despachar(entregado, cuerpoDespacho("Starken", "ST-10", null)).andExpect(status().isConflict());
+        assertEquals(idDespacho, despachoId(entregado));
+        assertEquals("Chilexpress", datoDespacho(entregado, "transportista"));
+        assertEquals(historial, historialTotal(entregado));
+        assertEquals(filasAntes + 1, filasDespacho());
+        como(TestTokens.admin(), get("/api/v1/admin/orders/" + entregado)).andExpect(jsonPath("$.estado").value("ENTREGADO"));
+    }
+
+    /** El cambio de estado general ya no deja pedidos DESPACHADO sin despacho; el camino correcto sigue igual. */
+    @Test
+    void cambioDeEstadoGeneralNoDespachaSinRegistrarElDespacho() throws Exception {
+        long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isOk());
+        long filasAntes = filasDespacho();
+        long historial = historialTotal(id);
+
+        cambiarEstado(id, "DESPACHADO", null).andExpect(status().isConflict());
+        como(TestTokens.admin(), get("/api/v1/admin/orders/" + id)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("PREPARANDO"))
+                .andExpect(jsonPath("$.despacho").doesNotExist());
+        assertNull(despachoId(id));
+        assertEquals(filasAntes, filasDespacho());
+        assertEquals(historial, historialTotal(id));
+
+        despachar(id, cuerpoDespacho("Chilexpress", null, null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"));
+        assertEquals(filasAntes + 1, filasDespacho());
+    }
+
+    /** Caso C: pedido DESPACHADO sin despacho (dato antiguo). Se crea el único que falta y luego se actualiza. */
+    @Test
+    void pedidoDespachadoSinDespachoSeCompletaUnaSolaVez() throws Exception {
+        long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isOk());
+        // Simula un pedido que quedó DESPACHADO sin despacho (como lo permitía antes el cambio de estado general)
+        jdbc.update("UPDATE ordenes SET estado = 'DESPACHADO' WHERE id = ?", id);
+        long filasAntes = filasDespacho();
+
+        despachar(id, cuerpoDespacho("Chilexpress", "CX-77", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("DESPACHADO"))
+                .andExpect(jsonPath("$.despacho.transportista").value("Chilexpress"));
+        Long idDespacho = despachoId(id);
+        assertNotNull(idDespacho);
+        assertEquals(filasAntes + 1, filasDespacho());
+        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM historial_pedido WHERE orden_id = ?"
+                + " AND motivo = 'Despacho registrado' AND estado_anterior = 'DESPACHADO' AND estado_nuevo = 'DESPACHADO'",
+                Long.class, id));
+
+        despachar(id, cuerpoDespacho("Starken", "ST-77", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.despacho.transportista").value("Starken"));
+        assertEquals(idDespacho, despachoId(id));
+        assertEquals(filasAntes + 1, filasDespacho());
+        assertEquals(1, eventos(id, "Despacho registrado"));
+        assertEquals(1, eventos(id, "Actualización de despacho"));
+    }
+
+    /** Caso E: dos solicitudes simultáneas sobre un pedido PREPARANDO crean UN solo despacho (bloqueo del pedido). */
+    @Test
+    void dosDespachosSimultaneosNoCreanDosRegistros() throws Exception {
+        long id = pedidoConfirmado(nuevoCliente(), "DESPACHO_DOMICILIO");
+        cambiarEstado(id, "PREPARANDO", null).andExpect(status().isOk());
+        long filasAntes = filasDespacho();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch inicio = new CountDownLatch(1);
+        try {
+            Future<Integer> a = executor.submit(solicitudDespacho(id, "Chilexpress", inicio));
+            Future<Integer> b = executor.submit(solicitudDespacho(id, "Starken", inicio));
+            inicio.countDown();
+            assertEquals(200, a.get(30, TimeUnit.SECONDS));
+            assertEquals(200, b.get(30, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+        }
+        assertEquals(filasAntes + 1, filasDespacho());
+        assertNotNull(despachoId(id));
+        assertEquals(1, eventos(id, "Despacho registrado"));
+        assertEquals(1, eventos(id, "Actualización de despacho")); // la segunda solicitud actualiza la misma fila
+        como(TestTokens.admin(), get("/api/v1/admin/orders/" + id)).andExpect(jsonPath("$.estado").value("DESPACHADO"));
+    }
+
+    private Callable<Integer> solicitudDespacho(long id, String transportista, CountDownLatch inicio) {
+        return () -> {
+            inicio.await();
+            return despachar(id, cuerpoDespacho(transportista, null, null)).andReturn().getResponse().getStatus();
+        };
     }
 }

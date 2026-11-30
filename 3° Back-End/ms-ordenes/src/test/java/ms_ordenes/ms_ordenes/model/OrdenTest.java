@@ -6,12 +6,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -137,6 +140,80 @@ class OrdenTest {
         Orden p = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO);
         assertThrows(ValidacionNegocioException.class, () -> p.registrarDespacho(" ", null, null, 1L));
         assertEquals(EstadoOrden.PREPARANDO, p.getEstado());
+    }
+
+    // ===================== Reparación del módulo de despachos =====================
+
+    @Test
+    void actualizarDespachoModificaLaMismaEntidadSinReemplazarla() {
+        Orden o = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO);
+        assertTrue(o.registrarDespacho("Chilexpress", "CX-1", null, 1L));
+        Despacho original = o.getDespacho();
+        assertTrue(o.registrarDespacho("Starken", "ST-2", null, 1L));
+        assertSame(original, o.getDespacho());
+        assertEquals("Starken", o.getDespacho().getTransportista());
+        assertEquals("ST-2", o.getDespacho().getNumeroSeguimiento());
+        assertEquals("Actualización de despacho", ultimo(o).getMotivo());
+        assertEquals(EstadoOrden.DESPACHADO, ultimo(o).getEstadoAnterior());
+        assertEquals(EstadoOrden.DESPACHADO, ultimo(o).getEstadoNuevo());
+    }
+
+    @Test
+    void reenviarLosMismosDatosNoAgregaHistorial() {
+        Orden o = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO);
+        o.registrarDespacho("Chilexpress", "CX-1", null, 1L);
+        int eventos = o.getHistorial().size();
+        assertFalse(o.registrarDespacho("Chilexpress", "CX-1", null, 1L));
+        assertFalse(o.registrarDespacho("  Chilexpress ", " CX-1 ", null, 1L)); // mismos datos con espacios
+        assertEquals(eventos, o.getHistorial().size());
+        assertEquals(EstadoOrden.DESPACHADO, o.getEstado());
+    }
+
+    @Test
+    void actualizarSinFechaConservaLaFechaOriginalYConFechaLaCambia() {
+        LocalDateTime primera = LocalDateTime.now().minusDays(2).truncatedTo(ChronoUnit.SECONDS);
+        LocalDateTime segunda = LocalDateTime.now().minusDays(1).truncatedTo(ChronoUnit.SECONDS);
+        Orden o = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO);
+        o.registrarDespacho("Chilexpress", null, primera, 1L);
+        assertTrue(o.registrarDespacho("Starken", null, null, 1L));
+        assertEquals(primera, o.getDespacho().getFechaDespacho());
+        assertTrue(o.registrarDespacho("Starken", null, segunda, 1L));
+        assertEquals(segunda, o.getDespacho().getFechaDespacho());
+        assertThrows(ValidacionNegocioException.class,
+                () -> o.registrarDespacho("Starken", null, LocalDateTime.now().plusDays(1), 1L));
+        assertEquals(segunda, o.getDespacho().getFechaDespacho()); // dato inválido: el despacho no cambia
+    }
+
+    @Test
+    void despachadoSinDespachoSeCompletaComoRegistroYLuegoSeActualiza() {
+        Orden o = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO, EstadoOrden.DESPACHADO); // dato antiguo
+        assertNull(o.getDespacho());
+        assertTrue(o.registrarDespacho("Chilexpress", null, null, 1L));
+        Despacho creado = o.getDespacho();
+        assertNotNull(creado);
+        assertEquals("Despacho registrado", ultimo(o).getMotivo());
+        assertEquals(EstadoOrden.DESPACHADO, ultimo(o).getEstadoAnterior());
+        assertTrue(o.registrarDespacho("Starken", null, null, 1L));
+        assertSame(creado, o.getDespacho());
+        assertEquals("Actualización de despacho", ultimo(o).getMotivo());
+    }
+
+    @Test
+    void despachoEnCanceladoOEntregadoSeRechazaSinTocarDatos() {
+        Orden cancelado = orden(EstadoOrden.CANCELADO);
+        assertThrows(OperacionNoPermitidaException.class, () -> cancelado.registrarDespacho("Chilexpress", null, null, 1L));
+        assertNull(cancelado.getDespacho());
+        Orden entregado = orden(EstadoOrden.CONFIRMADO, EstadoOrden.PREPARANDO);
+        entregado.registrarDespacho("Chilexpress", "CX-1", null, 1L);
+        entregado.cambiarEstado(EstadoOrden.ENTREGADO, null, null, 1L);
+        int eventos = entregado.getHistorial().size();
+        assertThrows(OperacionNoPermitidaException.class, () -> entregado.registrarDespacho("Starken", null, null, 1L));
+        assertEquals("Chilexpress", entregado.getDespacho().getTransportista());
+        assertEquals(eventos, entregado.getHistorial().size());
+    }
+
+    private static HistorialPedido ultimo(Orden o) {
+        return o.getHistorial().get(o.getHistorial().size() - 1);
     }
 
     @Test
